@@ -326,6 +326,13 @@ function gCalc(date){const ad=window.adhan,c=new ad.Coordinates(G.lat,G.lng),p=(
   p.madhab=G.madhab==='hanafi'?ad.Madhab.Hanafi:ad.Madhab.Shafi;p.highLatitudeRule=ad.HighLatitudeRule.recommended(c);return new ad.PrayerTimes(c,date,p)}
 const gFmt=d=>d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:gTz()});
 const gIn=ms=>{const m=Math.max(1,Math.round(ms/60000)),h=Math.floor(m/60);return 'in '+(h?h+' Std '+(m%60)+' Min':m+' Min')};
+const HMON=['Muharram','Safar','Rabi al-awwal','Rabi al-achir','Dschumada al-ula','Dschumada al-achira','Radschab','Schaban','Ramadan','Schawwal','Dhul-Qada','Dhul-Hiddscha'];
+function hijri(ms){try{const f=new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn',{day:'numeric',month:'numeric',year:'numeric',timeZone:gTz()});
+  if(!/^islamic/.test(f.resolvedOptions().calendar))return '';
+  const p={};f.formatToParts(new Date(ms)).forEach(x=>{p[x.type]=x.value});
+  const d=parseInt(p.day,10),m=parseInt(p.month,10),y=parseInt(p.year||p.relatedYear,10);
+  if(!(d>=1&&d<=30&&m>=1&&m<=12&&y>1400&&y<1600))return '';
+  return d+'. '+HMON[m-1]+' '+y+' n. H.'}catch(e){return ''}}
 function gShow(){
   if(!$('gCity').options.length)$('gCity').innerHTML='<option value="">Stadt wählen …</option>'+CITIES.map((c,i)=>'<option value="'+i+'">'+esc(c[0])+'</option>').join('');
   $('gCity').value=G.city!=null?String(G.city):'';$('gMethod').value=G.method;$('gMadhab').value=G.madhab;
@@ -337,7 +344,7 @@ function gShow(){
   let next=PRN.find(([k])=>t[k].getTime()>now),when;
   if(next)when=t[next[0]].getTime();else{const tm=gCalc(gDateIn(now+864e5));next=PRN[0];when=tm.fajr.getTime()}
   const name=G.city!=null?CITIES[G.city][0]:'Dein Standort';
-  let hij='';try{hij=' · '+new Intl.DateTimeFormat('de-DE-u-ca-islamic-umalqura',{day:'numeric',month:'long',year:'numeric',timeZone:gTz()}).format(new Date(now))}catch(e){}
+  const hd=hijri(now),hij=hd?' · '+hd:'';
   $('gSub').textContent=name+' · '+new Date(now).toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long',timeZone:gTz()})+hij;
   b.innerHTML='<div class="gnext">Nächste Zeit: <b>'+next[1]+'</b> um <b>'+gFmt(new Date(when))+'</b> <span>('+gIn(when-now)+')</span></div><div class="ptimes">'+
     PRN.map(([k,tr,de])=>{const ms=t[k].getTime(),c=k===next[0]&&when===ms?' next':ms<now?' past':'';return '<div class="pt'+c+'"><span lang="tr">'+tr+'</span><b>'+gFmt(t[k])+'</b><small>'+de+'</small></div>'}).join('')+'</div>'+
