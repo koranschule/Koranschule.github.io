@@ -31,14 +31,35 @@ let A=api?store.get(KEY+'-auth',null):null;   // {token,is_host,username}
 const PLAN_DEFAULT={k_start:today(),c_start:today()};
 let PL=store.get(KEY+'-plan',PLAN_DEFAULT);
 const sKey=()=>KEY+'-s-'+(A?A.username:'solo');
-const fresh=()=>({v:2,t:0,k:{d:{}},c:{d:{}},w:{cards:{},log:{}},tm:{}});
-let S=Object.assign(fresh(),store.get(sKey(),{}));
+const fresh=()=>({v:2,t:0,k:{d:{},m:{}},c:{d:{},m:{}},w:{cards:{},log:{},m:{}},tm:{},td:{}});
+const DEV=store.get(KEY+'-dev',null)||(()=>{const a=new Uint8Array(6);crypto.getRandomValues(a);const id=Array.from(a,b=>b.toString(16).padStart(2,'0')).join('');store.set(KEY+'-dev',id);return id})();
+const norm=x=>{const f=fresh(),o=Object.assign(f,x||{});o.k=Object.assign({d:{},m:{}},o.k);o.c=Object.assign({d:{},m:{}},o.c);o.w=Object.assign({cards:{},log:{},m:{}},o.w);o.tm=o.tm||{};o.td=o.td||{};return o};
+// Zwei Stände zusammenführen: pro Eintrag gewinnt die jüngere Änderung, Zeiten pro Gerät und Tag das Maximum
+function mergeMap(da,ma,db,mb){const d={},m={},ks=new Set([...Object.keys(da),...Object.keys(ma),...Object.keys(db),...Object.keys(mb)]);
+  for(const k of ks){const ta=ma[k]??(k in da?0:-1),tb=mb[k]??(k in db?0:-1);
+    const useA=ta>tb||(ta===tb&&k in da);const src=useA?da:db;if(k in src)d[k]=src[k];const t=Math.max(ta,tb);if(t>0)m[k]=t}
+  return{d,m}}
+const maxDays=(a,b)=>{const r={...a};for(const[k,v]of Object.entries(b||{}))if(typeof v==='number'&&!(r[k]>=v))r[k]=v;return r};
+function merge(a,b){a=norm(a);b=norm(b);const r=fresh();
+  const k=mergeMap(a.k.d,a.k.m,b.k.d,b.k.m),c=mergeMap(a.c.d,a.c.m,b.c.d,b.c.m),w=mergeMap(a.w.cards,a.w.m,b.w.cards,b.w.m);
+  r.k={d:k.d,m:k.m};r.c={d:c.d,m:c.m};r.w={cards:w.d,m:w.m,log:(a.t>=b.t?{...b.w.log,...a.w.log}:{...a.w.log,...b.w.log})};
+  r.tm=maxDays(a.tm,b.tm);for(const dv of new Set([...Object.keys(a.td),...Object.keys(b.td)]))r.td[dv]=maxDays(a.td[dv]||{},b.td[dv]||{});
+  r.t=Math.max(a.t||0,b.t||0);return r}
+const tmDays=x=>{const r={...(x?.tm||{})};for(const dv of Object.values(x?.td||{}))for(const[k,v]of Object.entries(dv||{}))if(typeof v==='number')r[k]=(+r[k]||0)+v;return r};
+let S=norm(store.get(sKey(),{}));
 const P=Object.assign({mode:'both',lang:'de',fs:30,cfs:26,mushaf:'tr',cv:{s:'a',m:1}},store.get(KEY+'-p',{}));
 if(!P.cv||!P.cv.s)P.cv={s:P.cv&&!P.cv.a&&P.cv.o?'o':'a',m:1};
 const savePrefs=()=>store.set(KEY+'-p',P);
 let syncTimer=null,syncMsg='';
 function save(){S.t=Date.now();store.set(sKey(),S);renderToday();if(A&&api){clearTimeout(syncTimer);syncTimer=setTimeout(push,1000)}}
-async function push(){try{await api('lp_save',{tok:A.token,d:S});syncMsg='Gespeichert und mit deinem Konto abgeglichen.'}catch(e){syncMsg='Speichern auf dem Server fehlgeschlagen: '+e.message}}
+let pushing=false,pushAgain=false;
+async function push(){
+  if(!A||!api)return;if(pushing){pushAgain=true;return}pushing=true;
+  try{const me=await api('lp_me',{tok:A.token});
+    if(me&&me.data&&me.data.v===2){S=merge(S,me.data);store.set(sKey(),S);renderToday()}
+    await api('lp_save',{tok:A.token,d:S});syncMsg='Gespeichert und mit deinem Konto abgeglichen.'}
+  catch(e){syncMsg='Speichern auf dem Server fehlgeschlagen: '+e.message}
+  pushing=false;if(pushAgain){pushAgain=false;push()}}
 async function pull(){
   if(!A||!api)return;
   try{
@@ -46,9 +67,9 @@ async function pull(){
     A.is_host=me.is_host;A.username=me.username;store.set(KEY+'-auth',A);
     if(me.plan){const ch=me.plan.k_start!==PL.k_start||me.plan.c_start!==PL.c_start;PL=me.plan;store.set(KEY+'-plan',PL);if(ch){kView=Math.max(1,kToday());cView=Math.max(1,cToday())}}
     const d=me.data;
-    S=Object.assign(fresh(),store.get(sKey(),{}));
-    if(d&&d.v===2&&(d.t||0)>(S.t||0)){S=Object.assign(fresh(),d);store.set(sKey(),S)}
-    else if((S.t||0)>(d?.t||0))push();
+    const loc=norm(store.get(sKey(),{}));
+    S=d&&d.v===2?merge(loc,d):loc;store.set(sKey(),S);
+    if(JSON.stringify(S)!==JSON.stringify(norm(d&&d.v===2?d:{})))push();
     syncMsg='Mit deinem Konto abgeglichen.';
     renderTabs();renderToday();route();
   }catch(e){syncMsg='Server gerade nicht erreichbar: '+e.message}
@@ -147,7 +168,7 @@ function kRender(vs,tr,wb,bism){
 function kMark(){
   if(S.k.d[kView])delete S.k.d[kView];
   else{if(kView>kToday())return;S.k.d[kView]=today()}
-  save();kStats();
+  S.k.m[kView]=Date.now();save();kStats();
   const miss=kMissed();
   kShow(!S.k.d[kView]?kView:miss.length&&kView!==kToday()?miss[0]:kView);
 }
@@ -204,7 +225,7 @@ function cGrid(){
 function cMark(){
   if(S.c.d[cView])delete S.c.d[cView];
   else{if(cView>cToday())return;S.c.d[cView]=today()}
-  save();
+  S.c.m[cView]=Date.now();save();
   const miss=cMissed();
   cShow(S.c.d[cView]&&miss.length&&cView!==cToday()?miss[0]:cView);
   $('v-cevsen').scrollIntoView({behavior:smooth()});
@@ -237,7 +258,7 @@ function wAnswer(ok){
   const t=today(),c=S.w.cards[cur];
   if(!c)S.w.log[t]=(S.w.log[t]||0)+1;
   let box=c?c[0]:0;box=ok?Math.min(box+1,6):1;
-  S.w.cards[cur]=[box,ok?addDays(t,IV[box]):t];
+  S.w.cards[cur]=[box,ok?addDays(t,IV[box]):t];S.w.m[cur]=Date.now();
   queue.shift();if(!ok)queue.push(cur);
   save();wShow();
 }
@@ -260,7 +281,7 @@ function progressOf(d){
   const kt=kToday(),ct=cToday(),kd=d?.k?.d||{},cd=d?.c?.d||{};
   const kDue=Math.max(0,kt),cDue=Math.max(0,ct);
   const kRead=Object.keys(kd).filter(x=>+x<=kt).length,cRead=Object.keys(cd).filter(x=>+x<=ct).length;
-  const tm=d?.tm||{};
+  const tm=tmDays(d);
   return{kToday:!!kd[kt],kRead,kDue,cToday:!!cd[ct],cRead,cDue,w:wKnownOf(d?.w).length,tToday:tm[today()]||0,tWeek:Object.entries(tm).filter(([x])=>x>addDays(today(),-7)).reduce((a,[,v])=>a+v,0),tAll:Object.values(tm).reduce((a,v)=>a+v,0)};
 }
 async function aShow(){
@@ -321,7 +342,7 @@ const G=Object.assign({method:'Turkey',madhab:'shafi'},store.get(KEY+'-g',{}));
 const saveG=()=>store.set(KEY+'-g',G);
 const PRN=[['fajr','İmsak','Morgengebet'],['sunrise','Güneş','Sonnenaufgang'],['dhuhr','Öğle','Mittagsgebet'],['asr','İkindi','Nachmittagsgebet'],['maghrib','Akşam','Abendgebet'],['isha','Yatsı','Nachtgebet']];
 const gTz=()=>G.tz||Intl.DateTimeFormat().resolvedOptions().timeZone;
-function gDateIn(ms){const p=new Intl.DateTimeFormat('en-CA',{timeZone:gTz(),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms)).split('-').map(Number);return new Date(p[0],p[1]-1,p[2])}
+function gDateIn(ms){const p={};new Intl.DateTimeFormat('en-US',{timeZone:gTz(),year:'numeric',month:'numeric',day:'numeric'}).formatToParts(new Date(ms)).forEach(x=>{p[x.type]=x.value});return new Date(+p.year,+p.month-1,+p.day)}
 function gCalc(date){const ad=window.adhan,c=new ad.Coordinates(G.lat,G.lng),p=(ad.CalculationMethod[G.method]||ad.CalculationMethod.Turkey)();
   p.madhab=G.madhab==='hanafi'?ad.Madhab.Hanafi:ad.Madhab.Shafi;p.highLatitudeRule=ad.HighLatitudeRule.recommended(c);return new ad.PrayerTimes(c,date,p)}
 const gFmt=d=>d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:gTz()});
@@ -447,21 +468,21 @@ $('lForm').onsubmit=async e=>{
   try{const r=await api(setupMode?'lp_setup':'lp_login',{u,p});
     if(r&&r.error)throw new Error(r.error);
     A={token:r.token,is_host:r.is_host,username:u};store.set(KEY+'-auth',A);PL=PLAN_DEFAULT;$('lPass').value=$('lPass2').value='';
-    S=Object.assign(fresh(),store.get(sKey(),{}));queue=[];renderTabs();await pull();location.hash='#start';route();
+    S=norm(store.get(sKey(),{}));queue=[];renderTabs();await pull();location.hash='#start';route();
   }catch(err){$('lErr').textContent=err.message}
   $('lBtn').disabled=false;
 };
 $('aRefresh').onclick=aShow;
 $('aBody').addEventListener('submit',e=>{e.preventDefault();const f=e.target;
   if(f.id==='aNew')aCreate(e);
-  else if(f.id==='aPlan'){api('lp_admin_plan',{tok:A.token,k:$('aK').value,c:$('aC').value}).then(()=>{PL={k_start:$('aK').value,c_start:$('aC').value};store.set(KEY+'-plan',PL);renderToday();$('aPlanMsg').textContent='Plan gespeichert.'}).catch(err=>$('aPlanMsg').textContent=err.message)}
+  else if(f.id==='aPlan'){api('lp_admin_plan',{tok:A.token,k:$('aK').value,c:$('aC').value}).then(()=>{PL={k_start:$('aK').value,c_start:$('aC').value};store.set(KEY+'-plan',PL);renderToday();kView=Math.max(1,kToday());cView=Math.max(1,cToday());$('aPlanMsg').textContent='Plan gespeichert.'}).catch(err=>$('aPlanMsg').textContent=err.message)}
   else if(f.classList.contains('uform'))aUpdate(f)});
 let delArm=null;
 $('aBody').addEventListener('click',async e=>{const d=e.target.closest('[data-del]');if(!d)return;
   if(delArm!==d.dataset.del){delArm=d.dataset.del;d.textContent='Wirklich löschen? Nochmal tippen';return}
   try{await api('lp_admin_delete',{tok:A.token,uid:+d.dataset.del});delArm=null;aShow()}catch(err){d.closest('form').querySelector('.err').textContent=err.message}});
 $('oBody').addEventListener('submit',async e=>{e.preventDefault();
-  if(e.target.id==='oPlan'){PL={k_start:$('oK').value||today(),c_start:$('oC').value||today()};store.set(KEY+'-plan',PL);renderToday();oShow();return}
+  if(e.target.id==='oPlan'){PL={k_start:$('oK').value||today(),c_start:$('oC').value||today()};store.set(KEY+'-plan',PL);kView=Math.max(1,kToday());cView=Math.max(1,cToday());renderToday();oShow();return}
   try{await api('lp_password',{tok:A.token,old_p:$('oOld').value,new_p:$('oNew').value});$('oMsg').textContent='Passwort geändert.';$('oOld').value=$('oNew').value=''}catch(err){$('oMsg').textContent=err.message}});
 $('oBody').addEventListener('click',async e=>{if(e.target.id!=='oOut')return;try{await api('lp_logout',{tok:A.token})}catch(err){}logoutLocal();location.hash='';});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;
@@ -477,13 +498,13 @@ document.body.dataset.mushaf=P.mushaf;
 kView=Math.max(1,kToday());cView=Math.max(1,cToday());
 renderTabs();renderToday();route();pull();
 let last=today();
-setInterval(()=>{if(today()!==last){last=today();queue=[];kView=Math.max(1,kToday());cView=Math.max(1,cToday());renderToday();route()}},60000);
+setInterval(()=>{if(today()!==last){last=today();queue=[];hDay=null;kView=Math.max(1,kToday());cView=Math.max(1,cToday());renderToday();route()}},60000);
 addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&A)pull()});
 // ---------- Zeit auf der Seite zählen (sieht der Host) ----------
 {let pend=0,last=Date.now(),act=Date.now(),who=null;const IDLE=15*60e3;
  ['pointerdown','keydown','scroll','touchstart','wheel'].forEach(e=>addEventListener(e,()=>{act=Date.now()},{passive:true,capture:true}));
  const tick=()=>{const n=Date.now(),dt=n-last;last=n;const u=A?A.username:null;if(u!==who){who=u;pend=0}if(document.visibilityState==='visible'&&A&&api&&n-act<IDLE&&dt>0&&dt<5000)pend+=dt};
- const flush=()=>{const sec=Math.floor(pend/1000);if(sec<1||!A)return;pend-=sec*1000;S.tm=S.tm||{};const d=today();S.tm[d]=(S.tm[d]||0)+sec;save()};
+ const flush=()=>{const sec=Math.floor(pend/1000);if(sec<1||!A)return;pend-=sec*1000;S.td=S.td||{};const dv=S.td[DEV]=S.td[DEV]||{},d=today();dv[d]=(dv[d]||0)+sec;save()};
  setInterval(tick,1000);setInterval(flush,60000);
  addEventListener('visibilitychange',()=>{tick();if(document.visibilityState==='hidden')flush();else{last=Date.now();act=Date.now()}});
  addEventListener('pagehide',()=>{tick();flush()});}

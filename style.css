@@ -176,3 +176,6 @@ body[data-mushaf=md] .sura .ar{line-height:2.1;padding-top:4px}
 details.gset{border:0;border-radius:0;background:none;padding:0 18px 16px}
 details.har{border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:8px 0 0}
 @media(max-width:600px){nav.tabs{gap:2px}nav.tabs a{padding:10px 9px;font-size:15px}}
+nav.tabs .sm{display:none}
+.pt{min-width:0}.pt small{overflow-wrap:anywhere;hyphens:auto}
+@media(max-width:600px){nav.tabs{gap:1px;padding:0 8px}nav.tabs a{padding:10px 7px;font-size:14px}nav.tabs .lg{display:none}nav.tabs .sm{display:inline}.pt small{font-size:11px}.pt{padding:9px 4px}}
